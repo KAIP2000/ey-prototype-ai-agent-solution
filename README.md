@@ -1,6 +1,6 @@
-# Acme Agentic Assistant
+# OneView Web App | ACME Operations
 
-A local, secure demo assistant for customer escalation workflows. It includes a Next.js UI, FastAPI API, streamable-HTTP Acme MCP server, PostgreSQL, Redis, Keycloak, Gemini 2.5 adapter, LangSmith adapter, and tests.
+OneView is ACME Operations' internal operational intelligence platform, built by the Forward Deployed Engineering team. It provides role-based Sales, Support, and Operations workspaces over one shared customer view.
 
 ## Start locally
 
@@ -14,13 +14,15 @@ The stack has working no-key demo behavior for grounded customer reads. Gemini a
 | --- | --- | --- |
 | `sales.demo` | `demo-sales` | `sales_user` |
 | `support.demo` | `demo-support` | `support_user` |
+| `operations.demo` | `demo-operations` | `operations_user` |
 | `admin.demo` | `demo-admin` | `admin` |
 
 ## Roles
 
 - `sales_user`: customer and issue reads only.
 - `support_user`: reads plus issue updates.
-- `admin`: all v1 actions, including next actions.
+- `operations_user`: all operational actions, including next actions.
+- `admin`: all v1 actions and the Operations workspace.
 
 The API and agent tool gateway independently evaluate the same centralized policy functions. Every write and chat execution produces an audit event. Redis is session-only and never authoritative.
 

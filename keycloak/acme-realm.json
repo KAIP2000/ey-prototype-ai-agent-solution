@@ -1,13 +1,14 @@
 {
   "realm": "acme",
   "enabled": true,
-  "displayName": "Acme Agentic Assistant",
+  "displayName": "OneView | ACME Operations",
   "roles": { "realm": [
-    { "name": "sales_user" }, { "name": "support_user" }, { "name": "admin" }
+    { "name": "sales_user" }, { "name": "support_user" }, { "name": "operations_user" }, { "name": "admin" }
   ] },
   "users": [
     { "username": "sales.demo", "enabled": true, "emailVerified": true, "email": "sales.demo@acme.test", "credentials": [{ "type": "password", "value": "demo-sales", "temporary": false }], "realmRoles": ["sales_user"] },
     { "username": "support.demo", "enabled": true, "emailVerified": true, "email": "support.demo@acme.test", "credentials": [{ "type": "password", "value": "demo-support", "temporary": false }], "realmRoles": ["support_user"] },
+    { "username": "operations.demo", "enabled": true, "emailVerified": true, "email": "operations.demo@acme.test", "credentials": [{ "type": "password", "value": "demo-operations", "temporary": false }], "realmRoles": ["operations_user"] },
     { "username": "admin.demo", "enabled": true, "emailVerified": true, "email": "admin.demo@acme.test", "credentials": [{ "type": "password", "value": "demo-admin", "temporary": false }], "realmRoles": ["admin"] }
   ],
   "clients": [
