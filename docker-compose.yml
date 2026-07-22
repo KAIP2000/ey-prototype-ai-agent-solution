@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-acme}
+      POSTGRES_USER: ${POSTGRES_USER:-acme}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-acme_dev_password}
+    volumes: ["./postgres/init:/docker-entrypoint-initdb.d:ro"]
+    ports: ["5432:5432"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"], interval: 5s, timeout: 5s, retries: 15 }
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes: ["./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro"]
+    ports: ["6379:6379"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 3s, retries: 15 }
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: ["start-dev", "--import-realm", "--health-enabled=true"]
+    environment: { KC_BOOTSTRAP_ADMIN_USERNAME: admin, KC_BOOTSTRAP_ADMIN_PASSWORD: admin }
+    volumes: ["./keycloak:/opt/keycloak/data/import:ro"]
+    ports: ["8080:8080"]
+    healthcheck: { test: ["CMD-SHELL", "{ printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&0; } 0<>/dev/tcp/localhost/9000 | grep -q UP"], interval: 10s, timeout: 5s, retries: 20 }
+  mcp-server:
+    build: { context: ., dockerfile: mcp-server/Dockerfile }
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-acme}:${POSTGRES_PASSWORD:-acme_dev_password}@postgres:5432/${POSTGRES_DB:-acme}"
+    depends_on: { postgres: { condition: service_healthy } }
+    healthcheck: { test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"], interval: 5s, timeout: 5s, retries: 15 }
+  backend:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    env_file: .env
+    environment:
+      ACME_TOOL_BACKEND: mcp
+      MCP_URL: http://mcp-server:8001/mcp
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/acme/protocol/openid-connect/certs
+      KEYCLOAK_ISSUER: http://localhost:8080/realms/acme
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy }, keycloak: { condition: service_started }, mcp-server: { condition: service_healthy } }
+    ports: ["8000:8000"]
+    healthcheck: { test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"], interval: 5s, timeout: 5s, retries: 15 }
+  frontend:
+    build: { context: ./frontend }
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_KEYCLOAK_URL: http://localhost:8080
+      NEXT_PUBLIC_KEYCLOAK_REALM: acme
+      NEXT_PUBLIC_KEYCLOAK_CLIENT_ID: acme-frontend
+    depends_on: { backend: { condition: service_healthy } }
+    ports: ["3000:3000"]
+  pgadmin:
+    image: dpage/pgadmin4:8
+    profiles: ["admin"]
+    environment: { PGADMIN_DEFAULT_EMAIL: admin@acme.test, PGADMIN_DEFAULT_PASSWORD: admin }
+    ports: ["5050:80"]

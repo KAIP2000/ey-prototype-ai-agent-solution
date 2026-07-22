@@ -1,0 +1,24 @@
+"""Single source of truth for API authorization decisions."""
+
+from app.auth.context import AuthContext
+
+READ_ROLES = frozenset({"sales_user", "support_user", "admin"})
+ISSUE_WRITE_ROLES = frozenset({"support_user", "admin"})
+NEXT_ACTION_WRITE_ROLES = frozenset({"admin"})
+
+
+def has_any_role(user: AuthContext, allowed_roles: frozenset[str]) -> bool:
+    return user.is_authenticated and bool(user.roles.intersection(allowed_roles))
+
+
+def can_read_customer(user: AuthContext) -> bool:
+    return has_any_role(user, READ_ROLES)
+
+
+def can_update_issue(user: AuthContext) -> bool:
+    return has_any_role(user, ISSUE_WRITE_ROLES)
+
+
+def can_create_next_action(user: AuthContext) -> bool:
+    return has_any_role(user, NEXT_ACTION_WRITE_ROLES)
+
