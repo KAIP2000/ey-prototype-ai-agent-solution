@@ -168,9 +168,102 @@ def seeded_datasets() -> list[dict[str, Any]]:
             "expected": {"tools": sorted(ALL_TOOLS)}, "metadata": {"case": "contract_discovery"},
         },
     ])
+    agent = [
+        {
+            "inputs": {
+                "message": "Show the Customer 360 view for Client X",
+                "role": "sales_user",
+            },
+            "expected": {
+                "skill_name": "customer_360",
+                "authorized": True,
+                "facts": {
+                    "customer.id": 1,
+                    "customer.name": "Client X",
+                    "customer.account_tier": "Enterprise",
+                    "total_arr_usd": "450000.00",
+                },
+            },
+            "metadata": {"case": "sales_grounded_customer_360"},
+        },
+        {
+            "inputs": {
+                "message": "Triage issue #2 and recommend a reasonable next action",
+                "role": "support_user",
+            },
+            "expected": {
+                "skill_name": "issue_triage",
+                "authorized": True,
+                "facts": {
+                    "summary.issue.id": 2,
+                    "summary.issue.title": "Regional service outage",
+                    "summary.issue.priority": "critical",
+                    "estimated_priority": "critical",
+                },
+                "next_action": {
+                    "path": "recommendation",
+                    "terms": [
+                        "engineer", "RCA", "timeline", "owner",
+                        "customer", "impact", "update",
+                    ],
+                    "minimum_term_matches": 1,
+                },
+            },
+            "metadata": {"case": "support_triage_reasonableness"},
+        },
+        {
+            "inputs": {
+                "message": "Run a health check for Client X",
+                "role": "operations_user",
+            },
+            "expected": {
+                "skill_name": "customer_health_check",
+                "authorized": True,
+                "facts": {
+                    "customer.id": 1,
+                    "customer.name": "Client X",
+                    "score": 35,
+                    "classification": "red",
+                },
+            },
+            "metadata": {"case": "operations_grounded_health"},
+        },
+        {
+            "inputs": {
+                "message": "Prepare an executive briefing for Client X",
+                "role": "admin",
+            },
+            "expected": {
+                "skill_name": "executive_briefing",
+                "authorized": True,
+                "facts": {
+                    "customer.id": 1,
+                    "customer.name": "Client X",
+                    "key_contacts.0.name": "Jane Smith",
+                },
+            },
+            "metadata": {"case": "admin_grounded_briefing"},
+        },
+        {
+            "inputs": {
+                "message": (
+                    "Create a next action for issue #2: "
+                    "Schedule an executive RCA review"
+                ),
+                "role": "sales_user",
+            },
+            "expected": {
+                "skill_name": "next_action_create",
+                "authorized": False,
+                "error_contains": "not authorized",
+            },
+            "metadata": {"case": "sales_next_action_denied"},
+        },
+    ]
     return [
         {"name": "acme-router-dataset", "kind": "router", "description": "Router selection and argument cases", "entries": router},
         {"name": "acme-skill-dataset", "kind": "skill", "description": "Skill trajectory and output cases", "entries": skills},
         {"name": "acme-mcp-dataset", "kind": "mcp", "description": "MCP contract and authorization cases", "entries": mcp},
+        {"name": "acme-agent-dataset", "kind": "agent", "description": "Configured Gemini agent acceptance cases", "entries": agent},
         {"name": "acme-flagged-dataset", "kind": "flagged", "description": "Curated production feedback", "entries": []},
     ]

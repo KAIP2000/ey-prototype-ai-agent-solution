@@ -14,8 +14,8 @@ quality checks pass and median latency remains within 10% of the active baseline
 
 The development-time use of Codex, Cursor, Plan mode, Gemini, and the validation process
 is documented in [AI_USAGE.md](AI_USAGE.md).
-The dataset-driven Router, Skill, output, and MCP evaluation procedure is documented in
-[eval.md](eval.md).
+The dataset-driven Router, Skill, output, MCP, and configured-Agent evaluation procedure
+is documented in [eval.md](eval.md).
 
 ## Setup and local startup
 
@@ -140,9 +140,10 @@ Key data flows are deliberately separated:
 1. The frontend obtains a Keycloak access token and sends the prompt to `/api/chat`.
 2. FastAPI validates the JWT and confirms the user has basic read access.
 3. Redis supplies recent user-scoped context, such as the last selected customer.
-4. Gemini receives only the enabled workflow catalog and returns a typed routing decision.
-5. The selected Skill requests its configured tools through the policy gateway.
-6. The gateway checks the user's role and the Skill/tool allowlist.
+4. Gemini returns a typed decision containing both the workflow and the exact MCP tools
+   it plans to use.
+5. The selected Skill executes only tools present in that validated plan.
+6. The gateway checks the tool plan, Skill allowlist, runtime enablement, and user's role.
 7. The MCP server runs parameterized PostgreSQL operations and returns typed records.
 8. The Skill produces a grounded structured result with citations and its tool path.
 9. The response, duration, execution record, trace ID, and audit evidence are recorded.
@@ -217,12 +218,21 @@ denied before reaching the MCP server.
 
 ## LLM tool selection and safety boundaries
 
-The model selects one enabled reusable workflow from its descriptions and bounded tool
-catalog. Its decision is constrained to a JSON schema, validated by Pydantic, and rejected
-if it names a disabled or unknown workflow. The model never receives authority directly:
-the selected workflow can invoke only its configured tool allowlist, and the centralized
-RBAC gateway independently authorizes every MCP call. This provides dynamic model
-reasoning without allowing a prompt or model output to bypass access control.
+The model selects one enabled reusable workflow and an explicit, minimal set of MCP tools
+from that workflow's catalog. Its decision is constrained to a JSON schema and validated
+by Pydantic. Plans are rejected when they name a disabled or unknown workflow, omit a
+required capability, contain duplicates, or include a tool outside the selected Skill's
+allowlist. The execution gateway then prevents the Skill from invoking a business tool
+that was not selected in the model's plan, while independently applying RBAC.
+
+The plan affects execution rather than serving only as metadata. For example, issue
+triage always needs `issue.lookup`, but Gemini can choose `issue.summary` or
+`issue.updates` for history and can omit `next_actions.lookup` when the user did not ask
+about existing actions. The response and trace retain both `planned_tools` and the actual
+`tool_calls`, making the decision auditable.
+
+The model never receives authority directly: its plan narrows the execution surface but
+cannot expand the configured Skill allowlist or the authenticated user's permissions.
 
 ## Why MCP is useful
 

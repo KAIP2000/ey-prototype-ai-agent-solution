@@ -3,13 +3,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-EvaluationLayer = Literal["router", "skill", "mcp"]
+EvaluationLayer = Literal["router", "skill", "mcp", "agent"]
 EvaluationStatus = Literal["queued", "running", "passed", "failed", "error"]
 
 
 class DatasetCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    kind: Literal["router", "skill", "mcp", "flagged"]
+    kind: Literal["router", "skill", "mcp", "agent", "flagged"]
     description: str = Field(default="", max_length=2000)
 
 
@@ -38,6 +38,9 @@ class QualityOverview(BaseModel):
     router_accuracy: float = 0
     skill_accuracy: float = 0
     mcp_accuracy: float = 0
+    agent_accuracy: float | None = None
+    agent_run_id: int | None = None
+    agent_status: str | None = None
     dataset_count: int = 0
     flagged_responses: int = 0
     average_duration_ms: float = 0

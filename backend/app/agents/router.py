@@ -11,6 +11,7 @@ from app.schemas.dev_config import RuntimeConfiguration
 class RouterDecision(BaseModel):
     skill_name: str | None = None
     arguments: dict[str, Any] = Field(default_factory=dict)
+    selected_tools: list[str] = Field(default_factory=list)
     reason: str = ""
 
 

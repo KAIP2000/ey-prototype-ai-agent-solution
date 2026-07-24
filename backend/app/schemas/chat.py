@@ -14,6 +14,7 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     answer: str
     citations: list[str] = Field(default_factory=list)
+    planned_tools: list[str] = Field(default_factory=list)
     tool_calls: list[str] = Field(default_factory=list)
     trace_id: str
     allowed_actions: list[str] = Field(default_factory=list)

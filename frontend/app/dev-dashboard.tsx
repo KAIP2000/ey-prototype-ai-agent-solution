@@ -70,6 +70,7 @@ type Overview = {
 type QualityOverview = {
   total_evaluations: number; total_cases: number; active_baseline?: string | null;
   router_accuracy: number; skill_accuracy: number; mcp_accuracy: number;
+  agent_accuracy?: number | null; agent_run_id?: number | null; agent_status?: string | null;
   dataset_count: number; flagged_responses: number; average_duration_ms: number;
   langsmith_status: string; warnings: string[];
 };
@@ -271,6 +272,7 @@ export default function DevDashboard({
         <a href="#router-evals">Router</a>
         <a href="#skill-evals">Skills</a>
         <a href="#mcp-evals">MCP</a>
+        <a href="#agent-evals">Agent acceptance</a>
         <a href="#baselines">Baselines</a>
         <a href="#datasets">Datasets</a>
         <a href="#traces">Traces</a>
@@ -443,6 +445,25 @@ function QualityCenter({
     finally { setBusy(""); }
   }
 
+  async function runAgentEvaluation() {
+    setBusy("agent");
+    try {
+      const completed = await request<QualityRun>("/api/dev/evaluations/runs", {
+        method: "POST", body: JSON.stringify({ layers: ["agent"] }),
+      });
+      await load();
+      if (completed.status === "error") {
+        throw new Error(String(completed.summary?.detail ?? "Agent acceptance execution failed."));
+      }
+      notify(
+        completed.status === "passed"
+          ? "The five-case Gemini agent acceptance evaluation passed."
+          : "Agent acceptance completed with failures. Inspect expected and actual results.",
+      );
+    } catch (reason) { fail(reason instanceof Error ? reason.message : "Agent acceptance failed."); }
+    finally { setBusy(""); }
+  }
+
   async function inspectRun(runId: number) {
     try { setSelectedRun(await request<QualityRun>(`/api/dev/evaluations/runs/${runId}`)); }
     catch (reason) { fail(reason instanceof Error ? reason.message : "Unable to open run."); }
@@ -565,12 +586,13 @@ function QualityCenter({
 
   return <>
     <section id="evaluations" className="dev-panel">
-      <header className="dev-panel-header"><div><p className="eyebrow">EVALUATION CENTER</p><h2>Agent quality baseline</h2><p>Router, trajectory, output, and MCP contract quality in one durable control plane.</p></div><button className="primary-dev-action" disabled={Boolean(busy)} onClick={runEvaluation}>{busy === "run" ? "Running 180 cases…" : "Run evaluation"}</button></header>
+      <header className="dev-panel-header"><div><p className="eyebrow">EVALUATION CENTER</p><h2>Agent quality baseline</h2><p>Deterministic Router, trajectory, output, and MCP contracts plus a real-Gemini agent acceptance layer.</p></div><div className="trace-actions"><button className="secondary-dev-action" disabled={Boolean(busy)} onClick={runAgentEvaluation}>{busy === "agent" ? "Running 5 agent cases…" : "Run agent acceptance"}</button><button className="primary-dev-action" disabled={Boolean(busy)} onClick={runEvaluation}>{busy === "run" ? "Running 180 cases…" : "Run deterministic evaluation"}</button></div></header>
       {quality ? <><div className="quality-metrics">
         <Metric label="BASELINE" value={quality.active_baseline ?? "Pending"} note={`${quality.total_cases} baseline cases · ${quality.total_evaluations} runs`} />
         <Metric label="ROUTER" value={`${quality.router_accuracy.toFixed(1)}%`} note="2-point warning threshold" />
         <Metric label="SKILLS" value={`${quality.skill_accuracy.toFixed(1)}%`} note="3-point warning threshold" />
         <Metric label="MCP" value={`${quality.mcp_accuracy.toFixed(1)}%`} note="1-point warning threshold" />
+        <Metric label="AGENT" value={quality.agent_accuracy == null ? "Not run" : `${quality.agent_accuracy.toFixed(1)}%`} note={quality.agent_run_id ? `Gemini run #${quality.agent_run_id} · ${quality.agent_status}` : "5 configured-Gemini cases"} />
         <Metric label="LANGSMITH" value={quality.langsmith_status} note={`${quality.dataset_count} local datasets`} />
         <Metric label="FLAGS" value={String(quality.flagged_responses)} note={`${quality.average_duration_ms.toFixed(1)} ms average`} />
       </div>{quality.warnings.map((warning) => <p className="quality-warning" key={warning}>{warning}</p>)}</> : <div className="dev-empty compact"><p>Loading evaluation metrics…</p></div>}
@@ -578,9 +600,9 @@ function QualityCenter({
       <div className="eval-data-table"><div className="eval-data-row heading"><span>Run</span><span>Type</span><span>Status</span><span>Cases</span><span>Created</span></div>{runs.map((run) => <button className="eval-data-row" key={run.id} onClick={() => inspectRun(run.id)}><b>#{run.id}</b><span>{run.run_type}</span><span className={`gate-status ${run.status}`}>{run.status}</span><span>{String(run.summary?.total_cases ?? "—")}</span><span>{new Date(run.created_at).toLocaleString()}</span></button>)}</div>
     </section>
 
-    {(["router", "skill", "mcp"] as const).map((layer) => <section id={`${layer}-evals`} className="dev-panel" key={layer}>
-      <header className="dev-panel-header"><div><p className="eyebrow">{layer.toUpperCase()} EVALUATION</p><h2>{layer === "router" ? "Selection + arguments" : layer === "skill" ? "Trajectory + output" : "Tool contracts"}</h2><p>Select a historical run above to inspect expected and actual case results.</p></div><span className="gate-status">{layerRows(layer).length} cases</span></header>
-      <div className="case-list">{layerRows(layer).slice(0, 70).map((row, index) => <details key={String(row.id ?? index)}><summary><span className={row.status === "passed" ? "check-pass" : "check-fail"}>{row.status === "passed" ? "✓" : "×"}</span><code>{String((row.entry_metadata as Record<string, unknown> | undefined)?.skill_name ?? (row.entry_metadata as Record<string, unknown> | undefined)?.tool_name ?? `case-${index + 1}`)}</code><b>{Number(row.score ?? 0).toFixed(2)}</b><span>{Number(row.duration_ms ?? 0).toFixed(1)} ms</span></summary><pre>{JSON.stringify({ expected: row.expected, actual: row.actual, metrics: row.metrics }, null, 2)}</pre></details>)}</div>
+    {(["router", "skill", "mcp", "agent"] as const).map((layer) => <section id={`${layer}-evals`} className="dev-panel" key={layer}>
+      <header className="dev-panel-header"><div><p className="eyebrow">{layer.toUpperCase()} EVALUATION</p><h2>{layer === "router" ? "Selection + arguments" : layer === "skill" ? "Trajectory + output" : layer === "mcp" ? "Tool contracts" : "Configured Gemini acceptance"}</h2><p>{layer === "agent" ? "Five questions exercise real Gemini selection, grounded fixture facts, the role matrix, and next-action reasonableness." : "Select a historical run above to inspect expected and actual case results."}</p></div><span className="gate-status">{layerRows(layer).length} cases</span></header>
+      <div className="case-list">{layerRows(layer).slice(0, 70).map((row, index) => <details key={String(row.id ?? index)}><summary><span className={row.status === "passed" ? "check-pass" : "check-fail"}>{row.status === "passed" ? "✓" : "×"}</span><code>{String((row.entry_metadata as Record<string, unknown> | undefined)?.skill_name ?? (row.entry_metadata as Record<string, unknown> | undefined)?.tool_name ?? (row.entry_metadata as Record<string, unknown> | undefined)?.case ?? `case-${index + 1}`)}</code><b>{Number(row.score ?? 0).toFixed(2)}</b><span>{Number(row.duration_ms ?? 0).toFixed(1)} ms</span></summary><pre>{JSON.stringify({ expected: row.expected, actual: row.actual, metrics: row.metrics }, null, 2)}</pre></details>)}</div>
     </section>)}
 
     <section id="baselines" className="dev-panel">
@@ -590,7 +612,7 @@ function QualityCenter({
 
     <section id="datasets" className="dev-panel">
       <header className="dev-panel-header"><div><p className="eyebrow">DATASETS</p><h2>Versioned evaluation evidence</h2><p>PostgreSQL is authoritative; LangSmith synchronization is explicit and retryable.</p></div><button className="secondary-dev-action" disabled={Boolean(busy)} onClick={syncDatasets}>{busy === "sync" ? "Syncing…" : "Sync to LangSmith"}</button></header>
-      <div className="dataset-create"><input value={newDatasetName} placeholder="Dataset name" onChange={(event) => setNewDatasetName(event.target.value)} /><select value={newDatasetKind} onChange={(event) => setNewDatasetKind(event.target.value)}><option value="router">Router</option><option value="skill">Skill</option><option value="mcp">MCP</option><option value="flagged">Flagged</option></select><button onClick={createDataset}>Create dataset</button></div>
+      <div className="dataset-create"><input value={newDatasetName} placeholder="Dataset name" onChange={(event) => setNewDatasetName(event.target.value)} /><select value={newDatasetKind} onChange={(event) => setNewDatasetKind(event.target.value)}><option value="router">Router</option><option value="skill">Skill</option><option value="mcp">MCP</option><option value="agent">Agent</option><option value="flagged">Flagged</option></select><button onClick={createDataset}>Create dataset</button></div>
       <div className="dataset-grid">{datasets.map((dataset) => <button key={dataset.id} onClick={() => inspectDataset(dataset.id)} className={selectedDataset?.id === dataset.id ? "active" : ""}><span>{dataset.kind}</span><b>{dataset.name}</b><small>{dataset.entry_count} entries · v{dataset.version} · {dataset.langsmith_status}</small></button>)}</div>
       {selectedDataset && <div className="dataset-editor"><div><h3>{selectedDataset.name}</h3><p>{selectedDataset.entries?.length ?? 0} current entries</p><div className="trace-actions"><button onClick={pullDataset}>Pull latest</button><button onClick={() => exportDataset("json")}>Export JSON</button><button onClick={() => exportDataset("csv")}>Export CSV</button><button className="danger-lite" onClick={archiveDataset}>Archive</button></div></div><label>Inputs JSON<textarea rows={5} value={entryInputs} onChange={(event) => setEntryInputs(event.target.value)} /></label><label>Expected JSON<textarea rows={5} value={entryExpected} onChange={(event) => setEntryExpected(event.target.value)} /></label><button className="primary-dev-action" onClick={addEntry}>Add versioned entry</button><label className="dataset-import">Import JSON or CSV<select value={importFormat} onChange={(event) => setImportFormat(event.target.value as "json" | "csv")}><option value="json">JSON</option><option value="csv">CSV</option></select><textarea rows={4} value={importContent} onChange={(event) => setImportContent(event.target.value)} placeholder={importFormat === "json" ? '[{"inputs":{},"expected":{},"metadata":{}}]' : "inputs,expected,metadata"} /><button onClick={importDataset}>Import entries</button></label><div className="dataset-entry-list">{selectedDataset.entries?.slice(0, 12).map((entry) => <details key={String(entry.id)}><summary><code>{String(entry.stable_id)}</code></summary><pre>{JSON.stringify({ inputs: entry.inputs, expected: entry.expected, metadata: entry.metadata }, null, 2)}</pre></details>)}</div></div>}
     </section>

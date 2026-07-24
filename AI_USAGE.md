@@ -5,6 +5,11 @@ testing, and documenting OneView. AI assistance accelerated development, but gen
 output was treated as a draft: changes were reviewed against the assessment brief,
 inspected in the repository, and verified before being accepted.
 
+All AI-generated suggestions were treated as advisory. Final responsibility for design
+decisions, implementation, testing, and documentation remained with the author.
+Generated code and text were reviewed, modified where necessary, and validated against
+the assessment requirements before inclusion.
+
 ## Tools used
 
 ### OpenAI Codex
@@ -67,6 +72,8 @@ At runtime Gemini:
 Gemini does not receive PostgreSQL credentials, execute SQL, or decide authorization.
 The application validates its structured output, the Skill restricts the available tool
 path, and the policy gateway independently checks the authenticated user's role.
+Gemini is therefore constrained to workflow selection and natural-language reasoning,
+while security-sensitive operations remain under deterministic application control.
 
 Official references:
 
@@ -94,11 +101,20 @@ change:
 
 When an AI suggestion exposed a mismatch—for example, claiming agentic tool selection
 while the code still used regex routing—the implementation was changed and new tests were
-added before the documentation was updated.
+added to ensure the documented behaviour matched the deployed system.
 
 ## Testing AI-generated output
 
 AI-generated code and documentation were checked at several levels.
+
+Verification activities included:
+
+- manual code review;
+- execution of backend and frontend tests;
+- validation of RBAC restrictions using seeded users;
+- inspection of MCP responses and audit logs;
+- comparison of implementation behaviour against the assessment brief; and
+- end-to-end testing of approval and evaluation workflows.
 
 ### Automated tests
 
@@ -113,7 +129,7 @@ AI-generated code and documentation were checked at several levels.
 - Grounding checks required citations and expected tool trajectories.
 
 The complete backend suite was run in the project container after the LLM-routing change,
-with 44 tests passing.
+with 45 tests passing.
 
 ### UI testing
 

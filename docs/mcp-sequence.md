@@ -2,11 +2,13 @@
 
 ```mermaid
 sequenceDiagram
+  participant G as Gemini planner
   participant A as Agent gateway
   participant P as Tool policy
   participant M as Acme MCP /mcp
   participant D as PostgreSQL
-  A->>P: can_invoke_tool(user, tool)
+  G-->>A: selected workflow + explicit tool plan
+  A->>P: planned? + Skill-allowed? + can_invoke_tool(user, tool)
   alt allowed
     P-->>A: allow
     A->>M: Streamable HTTP tool call
@@ -17,4 +19,3 @@ sequenceDiagram
     P-->>A: deny; no MCP call
   end
 ```
-

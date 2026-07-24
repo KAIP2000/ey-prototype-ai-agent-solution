@@ -26,16 +26,25 @@ class ConfiguredToolGateway:
     def __init__(
         self, gateway: Any, configuration: RuntimeConfiguration,
         skill_name: str | None = None,
+        selected_tools: frozenset[str] | None = None,
     ):
         self.gateway = gateway
         self.configuration = configuration
         self.skill_name = skill_name
+        self.selected_tools = selected_tools
 
     async def invoke(self, user: AuthContext, tool_name: str, **arguments: Any) -> Any:
         tool = self.configuration.tools.get(tool_name)
         if tool_name not in self.ALWAYS_ALLOWED and (tool is None or not tool.enabled):
             raise ToolAuthorizationError(f"Tool is disabled by runtime configuration: {tool_name}")
         if self.skill_name and tool_name not in self.ALWAYS_ALLOWED:
+            if (
+                self.selected_tools is not None
+                and tool_name not in self.selected_tools
+            ):
+                raise ToolAuthorizationError(
+                    f"Tool {tool_name} was not selected by the agent plan",
+                )
             skill = self.configuration.skills.get(self.skill_name)
             if skill is None or tool_name not in skill.allowed_tools:
                 raise ToolAuthorizationError(
@@ -56,8 +65,15 @@ class ConfiguredToolGateway:
     async def audit(self, user: AuthContext, action: str, resource: str) -> None:
         await self.gateway.audit(user, action, resource)
 
-    def for_skill(self, skill_name: str) -> "ConfiguredToolGateway":
-        return ConfiguredToolGateway(self.gateway, self.configuration, skill_name)
+    def for_skill(
+        self, skill_name: str, selected_tools: list[str] | None = None,
+    ) -> "ConfiguredToolGateway":
+        return ConfiguredToolGateway(
+            self.gateway,
+            self.configuration,
+            skill_name,
+            frozenset(selected_tools) if selected_tools is not None else None,
+        )
 
 
 def model_for(configuration: RuntimeConfiguration) -> GeminiProvider:
