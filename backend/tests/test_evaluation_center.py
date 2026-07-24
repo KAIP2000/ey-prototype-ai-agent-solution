@@ -15,12 +15,16 @@ from app.policies.tool_policies import ALL_TOOLS
 from app.tools.gateway import AcmeToolGateway
 
 
-def test_seed_inventory_has_required_180_cases_and_complete_coverage():
+def test_seed_inventory_has_required_baseline_and_agent_acceptance_coverage():
     datasets = {item["kind"]: item for item in seeded_datasets()}
     assert len(datasets["router"]["entries"]) == 70
     assert len(datasets["skill"]["entries"]) == 70
     assert len(datasets["mcp"]["entries"]) == 40
+    assert len(datasets["agent"]["entries"]) == 5
     assert len(datasets["flagged"]["entries"]) == 0
+    assert {
+        entry["inputs"]["role"] for entry in datasets["agent"]["entries"]
+    } == {"sales_user", "support_user", "operations_user", "admin"}
 
     router_counts: dict[str, int] = {}
     skill_counts: dict[str, int] = {}
@@ -91,6 +95,49 @@ async def test_skill_evaluation_is_local_when_live_model_is_enabled():
     )
 
     assert result["status"] == "passed"
+
+
+class _FakeAgentModel:
+    api_key = "acceptance-test-key"
+
+    async def generate_json(self, _prompt, _schema):
+        return {
+            "skill_name": "issue_triage",
+            "arguments": {"issue_id": 2},
+            "selected_tools": [
+                "issue.lookup", "issue.summary", "issue.updates",
+                "next_actions.lookup",
+            ],
+            "reason": "The user requested issue triage and a next action.",
+        }
+
+    async def generate(self, _prompt):
+        return "Grounded issue triage response."
+
+
+@pytest.mark.asyncio
+async def test_agent_acceptance_scores_model_selection_facts_and_next_action():
+    configuration = default_runtime_configuration().model_copy(deep=True)
+    configuration.model.enabled = True
+    dataset = next(
+        item for item in seeded_datasets() if item["kind"] == "agent"
+    )
+    entry = {**dataset["entries"][1], "id": 1}
+    engine = DatasetEvaluationEngine(
+        None, agent_model_factory=lambda _configuration: _FakeAgentModel(),
+    )
+
+    result = await engine._evaluate_entry("agent", entry, configuration)
+
+    assert result["status"] == "passed"
+    assert result["score"] == 1
+    assert result["metrics"] == {
+        "llm_skill_selection": True,
+        "authorization_valid": True,
+        "fact_grounding": True,
+        "citations_present": True,
+        "next_action_reasonable": True,
+    }
 
 
 def test_quality_routes_are_not_captured_by_numeric_runtime_evaluation_route():

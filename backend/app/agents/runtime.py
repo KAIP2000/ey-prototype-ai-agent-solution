@@ -40,11 +40,14 @@ class AcmeAgent:
         self.selector = LLMToolSelector(self.llm, runtime_config)
         self.last_decision = None
         self.executor = SkillExecutionService(gateway, self.tracer)
-        scoped = (
-            gateway.for_skill if hasattr(gateway, "for_skill")
-            else lambda _name: gateway
-        )
-        self.skills = {
+
+    def _skills(self, selected_tools: list[str]) -> dict[str, Any]:
+        def scoped(skill_name: str) -> Any:
+            if hasattr(self.gateway, "for_skill"):
+                return self.gateway.for_skill(skill_name, selected_tools)
+            return self.gateway
+
+        return {
             "customer_escalation_summary": CustomerEscalationSummarySkill(
                 scoped("customer_escalation_summary"), self.llm,
             ),
@@ -75,6 +78,7 @@ class AcmeAgent:
         )
         self.last_decision = decision
         intent = decision.skill_name
+        skills = self._skills(decision.selected_tools)
         issue_id = decision.arguments.get("issue_id")
         customer_name = decision.arguments.get("customer_name")
 
@@ -99,7 +103,7 @@ class AcmeAgent:
             }
             run = await self.executor.run(
                 user, intent, input_data,
-                lambda: self.skills[intent].execute(
+                lambda: skills[intent].execute(
                     user, issue_id, status, update_text,
                 ),
             )
@@ -119,7 +123,7 @@ class AcmeAgent:
             }
             run = await self.executor.run(
                 user, intent, input_data,
-                lambda: self.skills[intent].execute(
+                lambda: skills[intent].execute(
                     user, issue_id, recommendation,
                 ),
             )
@@ -129,7 +133,7 @@ class AcmeAgent:
             input_data = {"issue_id": issue_id}
             run = await self.executor.run(
                 user, intent, input_data,
-                lambda: self.skills[intent].execute(user, issue_id),
+                lambda: skills[intent].execute(user, issue_id),
             )
         elif intent:
             if not customer_name:
@@ -140,9 +144,9 @@ class AcmeAgent:
                 if not topic:
                     return self._guidance("Please include an outreach topic.")
                 input_data["topic"] = topic
-                operation = lambda: self.skills[intent].execute(user, customer_name, topic)
+                operation = lambda: skills[intent].execute(user, customer_name, topic)
             else:
-                operation = lambda: self.skills[intent].execute(user, customer_name)
+                operation = lambda: skills[intent].execute(user, customer_name)
             run = await self.executor.run(user, intent, input_data, operation)
         else:
             return await self._open_issue_response(
@@ -154,11 +158,13 @@ class AcmeAgent:
         await self.gateway.audit(user, "chat", request.session_id)
         await self.memory.append(memory_session_id, {
             "message": request.message, "customer": customer_name, "skill_name": run.skill_name,
-            "tool_calls": run.tool_calls, "citations": run.citations, "execution_id": run.execution_id,
+            "planned_tools": decision.selected_tools, "tool_calls": run.tool_calls,
+            "citations": run.citations, "execution_id": run.execution_id,
             "trace_id": run.trace_id, "answer": answer,
         })
         return ChatResponse(
-            answer=answer, citations=run.citations, tool_calls=run.tool_calls,
+            answer=answer, citations=run.citations,
+            planned_tools=decision.selected_tools, tool_calls=run.tool_calls,
             trace_id=run.trace_id, allowed_actions=self.allowed_actions(user),
             skill_name=run.skill_name, structured_result=run.result,
             execution_id=run.execution_id, duration_ms=run.duration_ms, approval=approval,
@@ -186,7 +192,9 @@ class AcmeAgent:
             "tool_calls": calls, "citations": citations, "answer": answer,
         })
         response = ChatResponse(
-            answer=answer, citations=citations, tool_calls=calls, trace_id=trace,
+            answer=answer, citations=citations,
+            planned_tools=self.last_decision.selected_tools if self.last_decision else calls,
+            tool_calls=calls, trace_id=trace,
             allowed_actions=self.allowed_actions(user),
         )
         self.tracer.record(trace, "acme_chat", {"message": request.message}, response.model_dump(mode="json"))

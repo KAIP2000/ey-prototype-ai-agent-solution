@@ -376,6 +376,13 @@ class EvaluationCenterRepository:
         metrics = baseline["metrics"] if baseline else {}
         if isinstance(metrics, str):
             metrics = json.loads(metrics)
+        agent_run = await pool.fetchrow(
+            "SELECT id,status,summary FROM eval_runs "
+            "WHERE layers ? 'agent' ORDER BY id DESC LIMIT 1",
+        )
+        agent_summary = (
+            _json_value(agent_run["summary"], {}) if agent_run else {}
+        )
         sync_state = await pool.fetchval(
             "SELECT CASE WHEN COUNT(*) FILTER (WHERE langsmith_status='synced')="
             "COUNT(*) THEN 'synced' ELSE 'pending' END FROM eval_datasets "
@@ -390,6 +397,12 @@ class EvaluationCenterRepository:
             router_accuracy=float(metrics.get("router_accuracy", 0)),
             skill_accuracy=float(metrics.get("skill_accuracy", 0)),
             mcp_accuracy=float(metrics.get("mcp_accuracy", 0)),
+            agent_accuracy=(
+                float(agent_summary["agent_accuracy"])
+                if "agent_accuracy" in agent_summary else None
+            ),
+            agent_run_id=int(agent_run["id"]) if agent_run else None,
+            agent_status=str(agent_run["status"]) if agent_run else None,
             dataset_count=int(stats["datasets"]),
             flagged_responses=int(stats["flags"]),
             average_duration_ms=float(stats["avg_ms"] or 0),

@@ -5,6 +5,7 @@ from app.agents.tool_selector import LLMToolSelector
 from app.auth.context import AuthContext
 from app.db.in_memory import InMemoryAcmeStore
 from app.dev.defaults import default_runtime_configuration
+from app.dev.runtime import ConfiguredToolGateway
 from app.memory.session_memory import SessionMemory
 from app.schemas.chat import ChatRequest
 from app.tools.gateway import AcmeToolGateway
@@ -17,6 +18,13 @@ class ModelSelectingLLM:
         return {
             "skill_name": "customer_health_check",
             "arguments": {"customer_name": "Client X"},
+            "selected_tools": [
+                "customer.lookup",
+                "issues.open",
+                "subscription.lookup",
+                "customer_products.lookup",
+                "contacts.lookup",
+            ],
             "reason": "The request asks for account condition and risk.",
         }
 
@@ -55,6 +63,74 @@ async def test_enabled_model_selects_workflow_without_regex_trigger():
     assert "customer.lookup" in response.tool_calls
     assert response.structured_result["customer"]["name"] == "Client X"
     assert agent.last_decision.reason.startswith("The request asks")
+    assert response.planned_tools == agent.last_decision.selected_tools
+
+
+@pytest.mark.asyncio
+async def test_model_tool_plan_controls_optional_issue_triage_calls():
+    class MinimalTriageLLM:
+        api_key = "configured-for-test"
+
+        async def generate_json(self, _prompt, _schema):
+            return {
+                "skill_name": "issue_triage",
+                "arguments": {"issue_id": 2},
+                "selected_tools": ["issue.lookup", "issue.updates"],
+                "reason": "The user asked for issue history, not existing actions.",
+            }
+
+        async def generate(self, _prompt):
+            return ""
+
+    configuration = enabled_configuration()
+    gateway = ConfiguredToolGateway(
+        AcmeToolGateway(InMemoryAcmeStore()),
+        configuration,
+    )
+    agent = AcmeAgent(
+        gateway,
+        memory=SessionMemory(),
+        llm=MinimalTriageLLM(),
+        runtime_config=configuration,
+    )
+
+    response = await agent.chat(
+        AuthContext(
+            subject="u1", username="admin.demo", roles=frozenset({"admin"}),
+        ),
+        ChatRequest(
+            session_id="planned-triage",
+            message="Walk me through the history of issue #2",
+        ),
+    )
+
+    assert response.planned_tools == ["issue.lookup", "issue.updates"]
+    assert response.tool_calls == ["issue.lookup", "issue.updates"]
+    assert "issue.summary" not in response.tool_calls
+    assert "next_actions.lookup" not in response.tool_calls
+
+
+@pytest.mark.asyncio
+async def test_model_cannot_plan_tool_outside_selected_workflow():
+    class OverreachingLLM:
+        api_key = "configured-for-test"
+
+        async def generate_json(self, _prompt, _schema):
+            return {
+                "skill_name": "issue_triage",
+                "arguments": {"issue_id": 2},
+                "selected_tools": [
+                    "issue.lookup",
+                    "issue.updates",
+                    "next_action.create",
+                ],
+                "reason": "overreaching plan",
+            }
+
+    selector = LLMToolSelector(OverreachingLLM(), enabled_configuration())
+
+    with pytest.raises(ValueError, match="outside the workflow allowlist"):
+        await selector.select("Review issue #2")
 
 
 @pytest.mark.asyncio

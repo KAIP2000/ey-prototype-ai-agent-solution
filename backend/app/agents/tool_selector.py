@@ -27,6 +27,13 @@ class ModelRoutingDecision(BaseModel):
         ),
     )
     arguments: ModelRoutingArguments = Field(default_factory=ModelRoutingArguments)
+    selected_tools: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The exact MCP capabilities the agent plans to use. Select only tools "
+            "advertised for the chosen workflow and include no unnecessary tools."
+        ),
+    )
     reason: str = Field(default="", max_length=1000)
 
 
@@ -51,8 +58,11 @@ class LLMToolSelector:
             self.configuration is None
             or not self.configuration.model.enabled
         ):
-            return self.deterministic_router.route(
+            decision = self.deterministic_router.route(
                 message, customer_context, previous_customer,
+            )
+            return decision.model_copy(
+                update={"selected_tools": self._deterministic_tools(decision.skill_name)},
             )
         if not getattr(self.llm, "api_key", None):
             raise RuntimeError(
@@ -78,11 +88,15 @@ class LLMToolSelector:
         prompt = (
             f"{self.configuration.prompts.global_system}\n\n"
             "You are the tool-selection agent. Decide which single reusable workflow "
-            "should handle the user's request. The workflow's allowed_tools are the only "
-            "tools it can invoke; authorization is enforced separately. Do not answer the "
-            "business question. Return only a decision matching the supplied JSON schema.\n\n"
+            "should handle the user's request and explicitly select the MCP tools needed "
+            "to complete it. The workflow's allowed_tools are the only tools it can invoke; "
+            "authorization is enforced separately. Select the smallest sufficient tool set, "
+            "do not select unrelated tools, and do not answer the business question. Return "
+            "only a decision matching the supplied JSON schema.\n\n"
             "Use skill_name=null only when the user is simply asking to list open issues; "
-            "that bounded path invokes customer.lookup followed by issues.open. Extract "
+            "for that request select customer.lookup and issues.open. For issue triage, "
+            "select issue.lookup plus issue.summary or issue.updates; select "
+            "next_actions.lookup only when existing actions would improve the answer. Extract "
             "only arguments supported by the selected workflow. Do not invent customer "
             "names, issue IDs, status changes, notes, or requested recommendations.\n\n"
             f"Available workflows:\n{json.dumps(catalog, indent=2)}\n\n"
@@ -101,6 +115,11 @@ class LLMToolSelector:
             raise ValueError(
                 f"Model selected an unavailable workflow: {model_decision.skill_name}",
             )
+        selected_tools = self._validate_tool_plan(
+            model_decision.skill_name,
+            model_decision.selected_tools,
+            enabled_skills,
+        )
 
         arguments = model_decision.arguments.model_dump(exclude_none=True)
         customer = (
@@ -112,8 +131,73 @@ class LLMToolSelector:
         return RouterDecision(
             skill_name=model_decision.skill_name,
             arguments=arguments,
+            selected_tools=selected_tools,
             reason=model_decision.reason or "model_selected",
         )
+
+    def _deterministic_tools(self, skill_name: str | None) -> list[str]:
+        if skill_name is None:
+            return ["customer.lookup", "issues.open"]
+        if self.configuration is None:
+            return []
+        skill = self.configuration.skills.get(skill_name)
+        if skill is None:
+            return []
+        return [
+            name for name in skill.allowed_tools
+            if name in self.configuration.tools
+            and self.configuration.tools[name].enabled
+        ]
+
+    def _validate_tool_plan(
+        self,
+        skill_name: str | None,
+        selected_tools: list[str],
+        enabled_skills: dict[str, Any],
+    ) -> list[str]:
+        if len(selected_tools) != len(set(selected_tools)):
+            raise ValueError("Model tool plan contains duplicate tools")
+        if skill_name is None:
+            allowed = {"customer.lookup", "issues.open"}
+            required = allowed
+        else:
+            workflow_allowed = set(enabled_skills[skill_name].allowed_tools)
+            allowed = {
+                name for name in workflow_allowed
+                if name in self.configuration.tools
+                and self.configuration.tools[name].enabled
+            }
+            required = (
+                {"issue.lookup"} if skill_name == "issue_triage" else allowed
+            )
+        workflow_allowed = (
+            {"customer.lookup", "issues.open"}
+            if skill_name is None
+            else set(enabled_skills[skill_name].allowed_tools)
+        )
+        unknown = set(selected_tools).difference(workflow_allowed)
+        if unknown:
+            raise ValueError(
+                f"Model selected tools outside the workflow allowlist: {sorted(unknown)}",
+            )
+        disabled = {
+            name for name in selected_tools
+            if name not in self.configuration.tools
+            or not self.configuration.tools[name].enabled
+        }
+        if disabled:
+            raise ValueError(f"Model selected disabled tools: {sorted(disabled)}")
+        missing = required.difference(selected_tools)
+        if missing:
+            raise ValueError(f"Model tool plan is missing required tools: {sorted(missing)}")
+        if (
+            skill_name == "issue_triage"
+            and not {"issue.summary", "issue.updates"}.intersection(selected_tools)
+        ):
+            raise ValueError(
+                "Issue triage requires issue.summary or issue.updates",
+            )
+        return selected_tools
 
     @staticmethod
     def _arguments_for(
