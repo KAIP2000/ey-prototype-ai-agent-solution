@@ -8,6 +8,19 @@ services:
     volumes: ["./postgres/init:/docker-entrypoint-initdb.d:ro"]
     ports: ["5432:5432"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"], interval: 5s, timeout: 5s, retries: 15 }
+  db-migrate:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-acme}
+      POSTGRES_USER: ${POSTGRES_USER:-acme}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-acme_dev_password}
+    volumes: ["./postgres/migrations:/migrations:ro"]
+    depends_on: { postgres: { condition: service_healthy } }
+    command:
+      - sh
+      - -c
+      - for migration in /migrations/*.sql; do PGPASSWORD="$$POSTGRES_PASSWORD" psql -h postgres -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -f "$$migration"; done
+    restart: "no"
   redis:
     image: redis:7-alpine
     command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
@@ -25,7 +38,7 @@ services:
     build: { context: ., dockerfile: mcp-server/Dockerfile }
     environment:
       DATABASE_URL: "postgresql://${POSTGRES_USER:-acme}:${POSTGRES_PASSWORD:-acme_dev_password}@postgres:5432/${POSTGRES_DB:-acme}"
-    depends_on: { postgres: { condition: service_healthy } }
+    depends_on: { db-migrate: { condition: service_completed_successfully } }
     healthcheck: { test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"], interval: 5s, timeout: 5s, retries: 15 }
   backend:
     build: { context: ., dockerfile: backend/Dockerfile }
@@ -36,9 +49,27 @@ services:
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/acme/protocol/openid-connect/certs
       KEYCLOAK_ISSUER: http://localhost:8080/realms/acme
-    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy }, keycloak: { condition: service_started }, mcp-server: { condition: service_healthy } }
+    depends_on: { db-migrate: { condition: service_completed_successfully }, postgres: { condition: service_healthy }, redis: { condition: service_healthy }, keycloak: { condition: service_started }, mcp-server: { condition: service_healthy } }
     ports: ["8000:8000"]
     healthcheck: { test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"], interval: 5s, timeout: 5s, retries: 15 }
+  eval-worker:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    env_file: .env
+    command: ["python", "-m", "app.dev.worker"]
+    environment:
+      ACME_TOOL_BACKEND: mcp
+      MCP_URL: http://mcp-server:8001/mcp
+      KEYCLOAK_URL: http://keycloak:8080
+    depends_on: { eval-bootstrap: { condition: service_completed_successfully } }
+  eval-bootstrap:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    env_file: .env
+    command: ["python", "-m", "app.evaluations.bootstrap"]
+    environment:
+      ACME_TOOL_BACKEND: mcp
+      MCP_URL: http://mcp-server:8001/mcp
+    depends_on: { db-migrate: { condition: service_completed_successfully }, postgres: { condition: service_healthy }, mcp-server: { condition: service_healthy } }
+    restart: "no"
   frontend:
     build: { context: ./frontend }
     environment:
@@ -46,7 +77,7 @@ services:
       NEXT_PUBLIC_KEYCLOAK_URL: http://localhost:8080
       NEXT_PUBLIC_KEYCLOAK_REALM: acme
       NEXT_PUBLIC_KEYCLOAK_CLIENT_ID: acme-frontend
-    depends_on: { backend: { condition: service_healthy } }
+    depends_on: { backend: { condition: service_healthy }, eval-bootstrap: { condition: service_completed_successfully } }
     ports: ["3000:3000"]
   pgadmin:
     image: dpage/pgadmin4:8

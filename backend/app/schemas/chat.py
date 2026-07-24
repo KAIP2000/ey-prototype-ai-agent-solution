@@ -1,6 +1,8 @@
-from typing import Optional
+from typing import Any, Optional
 
 from pydantic import BaseModel, Field
+
+from app.schemas.approval import ApprovalRequest
 
 
 class ChatRequest(BaseModel):
@@ -15,3 +17,8 @@ class ChatResponse(BaseModel):
     tool_calls: list[str] = Field(default_factory=list)
     trace_id: str
     allowed_actions: list[str] = Field(default_factory=list)
+    skill_name: str | None = None
+    structured_result: dict[str, Any] | None = None
+    execution_id: int | None = None
+    duration_ms: int | None = None
+    approval: ApprovalRequest | None = None
